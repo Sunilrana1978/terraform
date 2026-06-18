@@ -5,9 +5,10 @@
 This project demonstrates a production-grade Terraform Enterprise setup using:
 - **Modular architecture** — reusable modules for each infrastructure component
 - **Separate stacks** — independent lifecycle for infrastructure, database, and application layers
-- **Remote state management** — S3 backend with DynamoDB locking
+- **TFE `cloud` backend** — state and remote execution managed by Terraform Enterprise
+- **Workspace-as-code** — all TFE workspaces provisioned and governed via the `tfe` provider
 - **Environment separation** — dev / staging / prod configurations
-- **Policy as Code** — Sentinel policies for governance
+- **Policy as Code** — Sentinel policies enforced pre-apply in TFE
 - **Least-privilege IAM** — separate service roles per stack
 - **CI/CD integration** — GitHub Actions for plan/apply workflows
 
@@ -38,6 +39,9 @@ terraform-enterprise-project/
 │       ├── staging/
 │       └── prod/
 │
+├── tfe/
+│   └── workspaces/             # TFE workspace design — managed via tfe provider
+│
 ├── policies/
 │   └── sentinel/               # Terraform Enterprise policy-as-code
 │
@@ -50,13 +54,13 @@ terraform-enterprise-project/
 
 ## Stack Separation Philosophy
 
-| Stack          | Lifecycle       | Who Applies         | State File Location                        |
-|----------------|-----------------|---------------------|--------------------------------------------|
-| infrastructure | Monthly/Rarely  | Platform/Cloud Team | s3://tf-state/infrastructure/{env}.tfstate |
-| database       | Weekly          | DBA / Platform Team | s3://tf-state/database/{env}.tfstate       |
-| application    | Daily/Per PR    | App Dev Teams       | s3://tf-state/application/{env}.tfstate    |
+Each stack has its own TFE workspace and state. Stacks communicate exclusively via `terraform_remote_state` data sources — never via hard-coded IDs.
 
-> **Key principle:** Stacks communicate via **remote state data sources**, not hard-coded values.
+| Stack          | Lifecycle       | Who Applies         | TFE Workspace                    |
+|----------------|-----------------|---------------------|----------------------------------|
+| infrastructure | Monthly/Rarely  | Platform/Cloud Team | `myapp-infrastructure-{env}`     |
+| database       | Weekly          | DBA / Platform Team | `myapp-database-{env}`           |
+| application    | Daily/Per PR    | App Dev Teams       | `myapp-application-{env}`        |
 
 ---
 
@@ -64,70 +68,120 @@ terraform-enterprise-project/
 
 ### Prerequisites
 - Terraform >= 1.5.0
-- AWS CLI configured
-- Terraform Enterprise token set as `TFE_TOKEN` environment variable
+- TFE token: set `TFE_TOKEN` locally, or `TF_TOKEN_app_terraform_io` in CI
 
-### Deploy Infrastructure Stack (dev)
+### Deploy a Stack
+
 ```bash
+# Example: infrastructure stack in dev
 cd stacks/infrastructure/dev
-terraform init
+terraform init          # authenticates to TFE and pulls state
 terraform plan -out=tfplan
+terraform show tfplan   # always review before applying
 terraform apply tfplan
 ```
 
-### Deploy Database Stack (dev)
-```bash
-cd stacks/database/dev
-terraform init
-terraform plan -out=tfplan
-terraform apply tfplan
-```
-
-### Deploy Application Stack (dev)
-```bash
-cd stacks/application/dev
-terraform init
-terraform plan -out=tfplan
-terraform apply tfplan
-```
+Deploy stacks in dependency order: **infrastructure → database → application**.
 
 ---
 
-## Remote State Configuration
+## TFE Backend Configuration
 
-All stacks use S3 remote state with DynamoDB locking:
+All stacks use the `cloud` backend. State and remote execution are handled by Terraform Enterprise — no S3 bucket or DynamoDB table required.
 
 ```hcl
 terraform {
-  backend "s3" {
-    bucket         = "my-company-terraform-state"
-    key            = "stacks/infrastructure/dev/terraform.tfstate"
-    region         = "us-west-2"
-    dynamodb_table = "terraform-state-lock"
-    encrypt        = true
+  cloud {
+    organization = "mycompany"
+    workspaces {
+      name = "myapp-infrastructure-prod"   # {project}-{stack}-{environment}
+    }
+  }
+}
+```
+
+Cross-stack remote state reads use the `remote` backend type:
+
+```hcl
+data "terraform_remote_state" "infrastructure" {
+  backend = "remote"
+  config = {
+    organization = "mycompany"
+    workspaces = {
+      name = "myapp-infrastructure-dev"
+    }
   }
 }
 ```
 
 ---
 
+## TFE Workspace Design (`tfe/workspaces/`)
+
+All nine workspaces (3 stacks × 3 environments) are provisioned and governed as Terraform code using the `hashicorp/tfe` provider. This ensures workspace configuration is version-controlled, auditable, and consistent.
+
+### What is managed as code
+
+| Resource | Purpose |
+|---|---|
+| `tfe_workspace` | Creates all 9 workspaces with VCS integration and path-scoped triggers |
+| `tfe_variable_set` | Per-environment AWS credential sets (dev / staging / prod) |
+| `tfe_workspace_variable_set` | Binds credential sets only to workspaces in the matching environment |
+| `tfe_team_access` | RBAC — controls who can plan/apply each workspace |
+| `tfe_notification_configuration` | Slack alerts for failed runs and pending approvals |
+
+### Workspace settings by environment
+
+| Setting | dev / staging | prod |
+|---|---|---|
+| `auto_apply` | `true` — applies immediately after a successful plan | `false` — requires manual approval in TFE UI |
+| `execution_mode` | `remote` | `remote` |
+| VCS trigger | Scoped to `stacks/{stack}/{env}` and `modules/{stack}` | Same |
+
+### Variable sets (credential isolation)
+
+Each environment has its own `tfe_variable_set` holding `AWS_ACCOUNT_ID` and `AWS_DEFAULT_REGION` as sensitive environment variables. These are scoped to workspaces in that environment only — dev credentials cannot reach prod workspaces.
+
+```
+aws-credentials-dev     → myapp-*-dev workspaces
+aws-credentials-staging → myapp-*-staging workspaces
+aws-credentials-prod    → myapp-*-prod workspaces
+```
+
+### Team access (RBAC)
+
+| Team | infrastructure / database | application |
+|---|---|---|
+| `platform-team` | `admin` | `write` |
+| `app-team` | `read` | `write` |
+
+### Bootstrap
+
+The `mycompany-tfe-workspace-mgmt` workspace must be created once manually in TFE. After that, `tfe/workspaces/` manages itself and all other workspaces.
+
+```bash
+cd tfe/workspaces
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan   # provisions all 9 workspaces
+```
+
+---
+
 ## Naming Conventions
 
-| Resource    | Pattern                            | Example                     |
-|-------------|------------------------------------|-----------------------------|
-| VPC         | {project}-{env}-vpc                | myapp-prod-vpc              |
-| Subnet      | {project}-{env}-{type}-{az}        | myapp-prod-private-us-west-2a |
-| IAM Role    | {project}-{env}-{stack}-role       | myapp-prod-database-role    |
-| S3 Bucket   | {project}-{env}-{purpose}          | myapp-prod-app-assets       |
-| RDS         | {project}-{env}-{db-name}          | myapp-prod-users-db         |
+| Resource   | Pattern                         | Example                          |
+|------------|---------------------------------|----------------------------------|
+| VPC        | `{project}-{env}-vpc`           | `myapp-prod-vpc`                 |
+| Subnet     | `{project}-{env}-{type}-{az}`   | `myapp-prod-private-us-west-2a`  |
+| IAM Role   | `{project}-{env}-{stack}-role`  | `myapp-prod-database-role`       |
+| RDS        | `{project}-{env}-{db-name}`     | `myapp-prod-users-db`            |
+| TFE Workspace | `{project}-{stack}-{env}`    | `myapp-infrastructure-prod`      |
 
 ---
 
 ## Documentation
 
 - [Architecture Overview](docs/architecture.md)
-- [Module Usage Guide](docs/modules.md)
 - [Runbook — Deployments](docs/runbook.md)
 - [Sentinel Policies](docs/sentinel-policies.md)
-# terraform
-# terraform
