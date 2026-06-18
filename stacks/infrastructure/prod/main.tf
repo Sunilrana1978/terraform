@@ -15,13 +15,13 @@ terraform {
     }
   }
 
-  # Remote state — NEVER use local state in production
-  backend "s3" {
-    bucket         = "mycompany-terraform-state-prod"
-    key            = "stacks/infrastructure/prod/terraform.tfstate"
-    region         = "us-west-2"
-    dynamodb_table = "terraform-state-lock"
-    encrypt        = true
+  # State and remote execution managed by Terraform Enterprise.
+  # Auth: TFE_TOKEN env var (CI) or ~/.terraform.d/credentials.tfrc.json (local).
+  cloud {
+    organization = "mycompany"
+    workspaces {
+      name = "myapp-infrastructure-prod"
+    }
   }
 }
 
