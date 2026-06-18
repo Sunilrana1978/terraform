@@ -1,0 +1,24 @@
+# =============================================================
+# Sentinel Policy: restrict-public-s3
+# Purpose: Block creation of public S3 buckets.
+#          Runs BEFORE terraform apply in TFE.
+# =============================================================
+
+import "tfplan/v2" as tfplan
+
+# Get all S3 bucket ACL resources from the plan
+s3_buckets = filter tfplan.resource_changes as _, rc {
+  rc.type is "aws_s3_bucket_acl" and
+  rc.change.actions contains "create"
+}
+
+# Rule: block any bucket with public ACL
+no_public_s3 = rule {
+  all s3_buckets as _, bucket {
+    bucket.change.after.acl not in ["public-read", "public-read-write"]
+  }
+}
+
+main = rule {
+  no_public_s3
+}

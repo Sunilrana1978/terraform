@@ -1,0 +1,25 @@
+# =============================================================
+# Sentinel Policy: restrict-instance-types
+# Purpose: Only allow approved EC2 instance types (cost control)
+# =============================================================
+
+import "tfplan/v2" as tfplan
+
+allowed_instance_types = [
+  "t3.small", "t3.medium", "t3.large",
+  "m5.large", "m5.xlarge", "m5.2xlarge",
+  "r6g.large", "r6g.xlarge"
+]
+
+ec2_instances = filter tfplan.resource_changes as _, rc {
+  rc.type is "aws_instance" and
+  rc.change.actions contains "create"
+}
+
+only_approved_types = rule {
+  all ec2_instances as _, instance {
+    instance.change.after.instance_type in allowed_instance_types
+  }
+}
+
+main = rule { only_approved_types }

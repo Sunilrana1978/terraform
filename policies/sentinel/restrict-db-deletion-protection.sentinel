@@ -1,0 +1,24 @@
+# =============================================================
+# Sentinel Policy: restrict-db-deletion-protection
+# Purpose: Enforce deletion protection on prod RDS instances.
+# =============================================================
+
+import "tfplan/v2" as tfplan
+import "strings"
+
+rds_instances = filter tfplan.resource_changes as _, rc {
+  rc.type is "aws_db_instance" and
+  rc.change.actions contains "create"
+}
+
+prod_has_deletion_protection = rule {
+  all rds_instances as _, db {
+    if strings.has_suffix(db.change.after.identifier, "-prod") {
+      db.change.after.deletion_protection is true
+    } else {
+      true
+    }
+  }
+}
+
+main = rule { prod_has_deletion_protection }
