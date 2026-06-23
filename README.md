@@ -1,4 +1,4 @@
-# Terraform Enterprise Project — Best Practices Template
+# Terraform AWS Project — Best Practices Template
 
 ## Overview
 
@@ -40,11 +40,8 @@ terraform-enterprise-project/
 │
 ├── bootstrap/                  # One-time setup: S3 state bucket + DynamoDB lock table
 │
-├── tfe/
-│   └── workspaces/             # TFE workspace design — managed via tfe provider
-│
 ├── policies/
-│   └── sentinel/               # Terraform Enterprise policy-as-code
+│   └── sentinel/               # Sentinel policy-as-code (pre-apply enforcement)
 │
 ├── docs/                       # Architecture and runbook documentation
 │
