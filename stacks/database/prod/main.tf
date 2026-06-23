@@ -18,11 +18,12 @@ terraform {
     }
   }
 
-  cloud {
-    organization = "mycompany"
-    workspaces {
-      name = "myapp-database-prod"
-    }
+  backend "s3" {
+    bucket         = "myapp-terraform-state"
+    key            = "database/prod/terraform.tfstate"
+    region         = "us-west-2"
+    dynamodb_table = "myapp-terraform-locks"
+    encrypt        = true
   }
 }
 
@@ -45,12 +46,11 @@ provider "aws" {
 # This is how stacks communicate without coupling
 # =============================================================
 data "terraform_remote_state" "infrastructure" {
-  backend = "remote"
+  backend = "s3"
   config = {
-    organization = "mycompany"
-    workspaces = {
-      name = "myapp-infrastructure-prod"
-    }
+    bucket = "myapp-terraform-state"
+    key    = "infrastructure/prod/terraform.tfstate"
+    region = "us-west-2"
   }
 }
 

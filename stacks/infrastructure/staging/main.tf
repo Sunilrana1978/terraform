@@ -15,13 +15,12 @@ terraform {
     }
   }
 
-  # State and remote execution managed by Terraform Enterprise.
-  # Auth: TFE_TOKEN env var (CI) or ~/.terraform.d/credentials.tfrc.json (local).
-  cloud {
-    organization = "mycompany"
-    workspaces {
-      name = "myapp-infrastructure-staging"
-    }
+  backend "s3" {
+    bucket         = "myapp-terraform-state"
+    key            = "infrastructure/staging/terraform.tfstate"
+    region         = "us-west-2"
+    dynamodb_table = "myapp-terraform-locks"
+    encrypt        = true
   }
 }
 

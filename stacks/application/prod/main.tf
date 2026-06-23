@@ -18,11 +18,12 @@ terraform {
     }
   }
 
-  cloud {
-    organization = "mycompany"
-    workspaces {
-      name = "myapp-application-prod"
-    }
+  backend "s3" {
+    bucket         = "myapp-terraform-state"
+    key            = "application/prod/terraform.tfstate"
+    region         = "us-west-2"
+    dynamodb_table = "myapp-terraform-locks"
+    encrypt        = true
   }
 }
 
@@ -44,12 +45,11 @@ provider "aws" {
 # Read from infrastructure stack
 # =============================================================
 data "terraform_remote_state" "infrastructure" {
-  backend = "remote"
+  backend = "s3"
   config = {
-    organization = "mycompany"
-    workspaces = {
-      name = "myapp-infrastructure-prod"
-    }
+    bucket = "myapp-terraform-state"
+    key    = "infrastructure/prod/terraform.tfstate"
+    region = "us-west-2"
   }
 }
 
@@ -57,12 +57,11 @@ data "terraform_remote_state" "infrastructure" {
 # Read from database stack to get DB endpoint
 # =============================================================
 data "terraform_remote_state" "database" {
-  backend = "remote"
+  backend = "s3"
   config = {
-    organization = "mycompany"
-    workspaces = {
-      name = "myapp-database-prod"
-    }
+    bucket = "myapp-terraform-state"
+    key    = "database/prod/terraform.tfstate"
+    region = "us-west-2"
   }
 }
 
