@@ -85,6 +85,39 @@ Deploy stacks in dependency order: **infrastructure → database → application
 
 ---
 
+## Environment Configuration
+
+Each environment directory is a fully independent root module with its own backend, state, and variable defaults. The key differences across environments:
+
+### Infrastructure (VPC / Networking)
+
+| Setting | dev | staging | prod |
+|---|---|---|---|
+| Workspace | `myapp-infrastructure-dev` | `myapp-infrastructure-staging` | `myapp-infrastructure-prod` |
+| VPC CIDR | `10.2.0.0/16` | `10.1.0.0/16` | `10.0.0.0/16` |
+| Availability Zones | 2 | 3 | 3 |
+
+CIDRs are non-overlapping so all three environments can be peered or connected to shared services without address conflicts.
+
+### Database (RDS)
+
+| Setting | dev | staging | prod |
+|---|---|---|---|
+| Workspace | `myapp-database-dev` | `myapp-database-staging` | `myapp-database-prod` |
+| Instance class | `db.t3.medium` | `db.t3.large` | `db.r6g.large` |
+| Allocated storage | 20 GB | 100 GB | 500 GB |
+
+### Application (ALB / EC2 / ASG)
+
+| Setting | dev | staging | prod |
+|---|---|---|---|
+| Workspace | `myapp-application-dev` | `myapp-application-staging` | `myapp-application-prod` |
+| ALB deletion protection | `false` | `false` | `true` |
+
+Database passwords are never written to `.tf` files or state. They are fetched at apply time from AWS Secrets Manager at `${project}/${environment}/db/master-password`.
+
+---
+
 ## TFE Backend Configuration
 
 All stacks use the `cloud` backend. State and remote execution are handled by Terraform Enterprise — no S3 bucket or DynamoDB table required.
