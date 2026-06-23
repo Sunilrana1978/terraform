@@ -266,3 +266,4 @@ terraform apply -var="state_bucket_name=acme-terraform-state" \
 - [Architecture Overview](docs/architecture.md)
 - [Runbook — Deployments](docs/runbook.md)
 - [Sentinel Policies](docs/sentinel-policies.md)
+- [Workspaces vs Separate Directories](docs/workspace-vs-directories.md)
