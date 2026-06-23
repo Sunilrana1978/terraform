@@ -38,6 +38,8 @@ terraform-enterprise-project/
 │       ├── staging/
 │       └── prod/
 │
+├── bootstrap/                  # One-time setup: S3 state bucket + DynamoDB lock table
+│
 ├── tfe/
 │   └── workspaces/             # TFE workspace design — managed via tfe provider
 │
@@ -153,21 +155,23 @@ data "terraform_remote_state" "infrastructure" {
 
 ### One-time bootstrap
 
-Create the S3 bucket and DynamoDB table before running `terraform init` for the first time:
+The `bootstrap/` directory is a standalone root module that creates the S3 bucket and DynamoDB table. Run it once before initialising any other stack. It uses a `local` backend (the bucket doesn't exist yet).
 
 ```bash
-# S3 bucket with versioning enabled (keeps state history)
-aws s3api create-bucket --bucket myapp-terraform-state --region us-west-2 \
-  --create-bucket-configuration LocationConstraint=us-west-2
-aws s3api put-bucket-versioning --bucket myapp-terraform-state \
-  --versioning-configuration Status=Enabled
-
-# DynamoDB lock table — LockID is required as the partition key
-aws dynamodb create-table --table-name myapp-terraform-locks \
-  --attribute-definitions AttributeName=LockID,AttributeType=S \
-  --key-schema AttributeName=LockID,KeyType=HASH \
-  --billing-mode PAY_PER_REQUEST --region us-west-2
+cd bootstrap
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan
 ```
+
+What it creates:
+
+| Resource | Name | Notes |
+|---|---|---|
+| S3 bucket | `myapp-terraform-state` | Versioning on, AES256 encryption, all public access blocked, non-current versions expire after 90 days |
+| DynamoDB table | `myapp-terraform-locks` | `LockID` partition key, PAY_PER_REQUEST, point-in-time recovery enabled |
+
+After apply, run `terraform init` in each stack directory to initialise the S3 backend.
 
 ### State key layout
 
