@@ -69,21 +69,36 @@ Each stack has its own S3 state file and lifecycle. Stacks communicate exclusive
 
 ### Prerequisites
 - Terraform >= 1.5.0
-- AWS credentials with access to the S3 bucket and DynamoDB table
-- S3 bucket `myapp-terraform-state` and DynamoDB table `myapp-terraform-locks` must exist (see [Backend Setup](#backend-setup))
+- AWS credentials with permissions to create S3, DynamoDB, VPC, RDS, EC2, IAM resources
 
-### Deploy a Stack
+### Step 1 — Create the backend (once per account)
 
 ```bash
-# Example: infrastructure stack in dev
-cd stacks/infrastructure/dev
-terraform init          # pulls state from S3
+cd bootstrap
+terraform init
 terraform plan -out=tfplan
-terraform show tfplan   # always review before applying
 terraform apply tfplan
 ```
 
-Deploy stacks in dependency order: **infrastructure → database → application**.
+This creates the S3 state bucket and DynamoDB lock table. See [Bootstrap Module](#bootstrap-module) for details.
+
+### Step 2 — Deploy stacks in dependency order
+
+```bash
+# infrastructure first
+cd stacks/infrastructure/dev
+terraform init && terraform plan -out=tfplan && terraform apply tfplan
+
+# then database (reads infra remote state)
+cd stacks/database/dev
+terraform init && terraform plan -out=tfplan && terraform apply tfplan
+
+# then application (reads infra + database remote state)
+cd stacks/application/dev
+terraform init && terraform plan -out=tfplan && terraform apply tfplan
+```
+
+Always review `terraform show tfplan` before applying. Deploy in order: **infrastructure → database → application**.
 
 ---
 
@@ -153,26 +168,6 @@ data "terraform_remote_state" "infrastructure" {
 }
 ```
 
-### One-time bootstrap
-
-The `bootstrap/` directory is a standalone root module that creates the S3 bucket and DynamoDB table. Run it once before initialising any other stack. It uses a `local` backend (the bucket doesn't exist yet).
-
-```bash
-cd bootstrap
-terraform init
-terraform plan -out=tfplan
-terraform apply tfplan
-```
-
-What it creates:
-
-| Resource | Name | Notes |
-|---|---|---|
-| S3 bucket | `myapp-terraform-state` | Versioning on, AES256 encryption, all public access blocked, non-current versions expire after 90 days |
-| DynamoDB table | `myapp-terraform-locks` | `LockID` partition key, PAY_PER_REQUEST, point-in-time recovery enabled |
-
-After apply, run `terraform init` in each stack directory to initialise the S3 backend.
-
 ### State key layout
 
 ```
@@ -189,6 +184,70 @@ myapp-terraform-state/
     ├── dev/terraform.tfstate
     ├── staging/terraform.tfstate
     └── prod/terraform.tfstate
+```
+
+---
+
+## Bootstrap Module
+
+The `bootstrap/` directory is a standalone Terraform root module that provisions the remote backend infrastructure every other stack depends on. It must be applied once before any stack can run `terraform init`.
+
+### Why a separate module with a local backend
+
+Terraform cannot use S3 as a backend before the S3 bucket exists. `bootstrap/` solves the chicken-and-egg problem by using a `local` backend for its own state while creating the shared S3 bucket and DynamoDB table for all other stacks.
+
+### Files
+
+| File | Purpose |
+|---|---|
+| `bootstrap/main.tf` | Provider, S3 bucket resources, DynamoDB table |
+| `bootstrap/variables.tf` | Input variables with defaults |
+| `bootstrap/outputs.tf` | Bucket and table names/ARNs for reference |
+
+### Input variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `project` | `myapp` | Project name applied via default tags |
+| `aws_region` | `us-west-2` | Region where resources are created |
+| `state_bucket_name` | `myapp-terraform-state` | S3 bucket name (must be globally unique) |
+| `lock_table_name` | `myapp-terraform-locks` | DynamoDB table name |
+| `force_destroy` | `false` | Set to `true` only in non-prod to allow bucket deletion |
+
+### What it creates
+
+| Resource | Configuration |
+|---|---|
+| `aws_s3_bucket` | Named `myapp-terraform-state` |
+| `aws_s3_bucket_versioning` | Enabled — retains full state history |
+| `aws_s3_bucket_server_side_encryption_configuration` | AES256 |
+| `aws_s3_bucket_public_access_block` | All four public access blocks enabled |
+| `aws_s3_bucket_lifecycle_configuration` | Non-current versions expire after 90 days |
+| `aws_dynamodb_table` | `LockID` partition key, PAY_PER_REQUEST, point-in-time recovery on |
+
+### Outputs
+
+| Output | Description |
+|---|---|
+| `state_bucket_name` | Bucket name — matches `bucket` in every stack's backend config |
+| `state_bucket_arn` | Bucket ARN — use in IAM policies |
+| `lock_table_name` | Table name — matches `dynamodb_table` in every stack's backend config |
+| `lock_table_arn` | Table ARN — use in IAM policies |
+
+### Usage
+
+```bash
+cd bootstrap
+terraform init
+terraform plan -out=tfplan
+terraform apply tfplan
+```
+
+To override the bucket name (e.g. if the default is already taken):
+
+```bash
+terraform apply -var="state_bucket_name=acme-terraform-state" \
+                -var="lock_table_name=acme-terraform-locks"
 ```
 
 ---
